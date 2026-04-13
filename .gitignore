@@ -1,0 +1,86 @@
+# -----------------------------
+# Dependencies
+# -----------------------------
+node_modules/
+
+# -----------------------------
+# Build outputs
+# -----------------------------
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# -----------------------------
+# Logs
+# -----------------------------
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# -----------------------------
+# Runtime data
+# -----------------------------
+pids/
+*.pid
+*.seed
+*.pid.lock
+
+# -----------------------------
+# Environment files (keep local secrets out)
+# -----------------------------
+.env
+.env.*
+!.env.example
+!.env.sample
+
+# -----------------------------
+# Cache and temp files
+# -----------------------------
+.cache/
+.tmp/
+tmp/
+temp/
+*.tmp
+
+# -----------------------------
+# Testing / tooling output
+# -----------------------------
+.nyc_output/
+.eslintcache
+.stylelintcache
+
+# -----------------------------
+# Editor / IDE settings
+# -----------------------------
+.vscode/
+.idea/
+*.iml
+
+# Cursor local project/session state
+.cursor/
+
+# -----------------------------
+# OS generated files
+# -----------------------------
+.DS_Store
+._*
+__MACOSX/
+**/__MACOSX/
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+System Volume Information/
+*.lnk
+*.stackdump
+
+# -----------------------------
+# Archives
+# -----------------------------
+*.tgz
+*.tar.gz

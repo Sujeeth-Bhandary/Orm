@@ -1,0 +1,57 @@
+{
+  // Visit https://aka.ms/tsconfig to read more about this file
+  "compilerOptions": {
+    // File Layout
+    "rootDir": "./src",
+    "outDir": "./dist",
+
+    // Environment Settings
+    // See also https://aka.ms/tsconfig/module
+
+    "target": "ES2020",                /* Or higher */
+    "lib": ["ESNext", "DOM"],          /* Ensure ES6 features are available */
+    "experimentalDecorators": true, /* Enables decorator syntax */
+    "emitDecoratorMetadata": true,  /* Enables metadata emission for reflect-metadata */
+    "module": "es2020",           /* Or your preferred module system */
+    "types": ["reflect-metadata"],   /* Optional: explicitly include types if needed */
+
+    // "module": "commonjs",
+    // "target": "es6",
+    // "types": [],
+    // For nodejs:
+    // "lib": ["ES6"],
+    // "types": ["node", "reflect-metadata"],
+    // "experimentalDecorators": true, /* Enables decorator syntax */
+    // "emitDecoratorMetadata": true,  /* Enables metadata emission for reflect-metadata */
+    // and npm install -D @types/node
+
+    // Other Outputs
+    "sourceMap": true,
+    "declaration": true,
+    "declarationMap": true,
+
+    // Stricter Typechecking Options
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+
+    // Style Options
+    // "noImplicitReturns": true,
+    // "noImplicitOverride": true,
+    // "noUnusedLocals": true,
+    // "noUnusedParameters": true,
+    // "noFallthroughCasesInSwitch": true,
+    // "noPropertyAccessFromIndexSignature": true,
+
+    // Recommended Options
+    "strict": true,
+    "jsx": "react-jsx",
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "noUncheckedSideEffectImports": true,
+    "moduleDetection": "force",
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+  },
+  "include": ["src/**/*"]
+}
