@@ -5,7 +5,7 @@ import { Employee } from "./entities/employee.entity.js";
 import { User } from "./entities/user.entity.js";
 
 
-DB.setDriver(new MySqlDriver()); // or new PostgreSqlDriver()
+DB.setDriver(new MySqlDriver("")); // or new PostgreSqlDriver()
 // DB.setDriver(new PostgreSqlDriver());
 
 async function bootstrap(): Promise<void> {
