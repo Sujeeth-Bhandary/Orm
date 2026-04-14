@@ -14,6 +14,7 @@
     "emitDecoratorMetadata": true,  /* Enables metadata emission for reflect-metadata */
     "module": "es2020",           /* Or your preferred module system */
     "types": ["reflect-metadata"],   /* Optional: explicitly include types if needed */
+    "moduleResolution": "bundler",
 
     // "module": "commonjs",
     // "target": "es6",

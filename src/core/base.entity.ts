@@ -1,4 +1,5 @@
-import  { DB } from "./db.js";
+import { DB } from "./db.js";
+import { Column, getColumnSqlName } from "./column.decorator.js";
 import { TABLE_METADATA_KEY } from "./table.decorator.js";
 
 
@@ -12,11 +13,17 @@ export interface IBaseEntity {
 }
 
 export abstract class BaseEntity implements IBaseEntity {
+
+    @Column()
     id?: number | undefined;
 
+    @Column()
     createdAt: Date;
+    @Column()
     createdBy: number;
+    @Column()
     updatedAt: Date;
+    @Column()
     updatedBy: number;
 
     constructor(entity: IBaseEntity) {
@@ -28,9 +35,16 @@ export abstract class BaseEntity implements IBaseEntity {
     }
 
     async save(): Promise<void> {
+        const ctor = this.constructor;
+        const proto = Object.getPrototypeOf(this) as object;
         const keys = Object.keys(this);
-        const query = DB.driver.getInsertQuery(Reflect.getMetadata(TABLE_METADATA_KEY, this.constructor), keys);
-        await DB.driver.execute(query, Object.values(this));
+        console.log(keys);
+        
+        const columnsMetadata = keys.map((k) => getColumnSqlName(proto, k)).filter((metadata) => metadata.dbColumnName);
+        const values = columnsMetadata.map((col) => (this as any)[col.propertyName]);
+        const columns = columnsMetadata.map((col) => col.dbColumnName);
+        const query = DB.driver.getInsertQuery(Reflect.getMetadata(TABLE_METADATA_KEY, ctor), columns);
+        await DB.driver.execute(query, values);
     }
     static async findAll<T extends BaseEntity, I extends IBaseEntity>(this: new (entity: I) => T, conditions?: Record<string, unknown>, limit?: number, offset?: number): Promise<T[]> {
         const query = DB.driver.getSelectQuery(Reflect.getMetadata(TABLE_METADATA_KEY, this), ['*'], conditions, limit, offset);

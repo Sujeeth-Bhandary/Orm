@@ -1,5 +1,6 @@
 import { BaseEntity, type IBaseEntity } from "../core/base.entity.js";
-import { Table, TABLE_METADATA_KEY } from "../core/table.decorator.js";
+import { Column } from "../core/column.decorator.js";
+import { Table } from "../core/table.decorator.js";
 
 
 export interface IUser extends IBaseEntity{
@@ -12,10 +13,15 @@ export interface IUser extends IBaseEntity{
 @Table('users')
 export class User extends BaseEntity implements IUser {
 
+    @Column()
     name: string;
+    @Column()
     address: string;
+    @Column("date_of_birth")
     dob: Date;
+    @Column()
     email: string;
+
 
     constructor(user: IUser) {
         super(user);
