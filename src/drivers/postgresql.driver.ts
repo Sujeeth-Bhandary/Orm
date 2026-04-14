@@ -1,4 +1,4 @@
-import type { IDatabaseDriver } from "../core/db.js";
+import type { DatabaseDriverResult, IDatabaseDriver } from "../core/db.js";
 import type { ClientConfig } from "pg";
 import { Client } from "pg";
 
@@ -33,19 +33,22 @@ export class PostgreSqlDriver implements IDatabaseDriver {
         this.client = null;
     }
 
-    async execute(query: string, params?: any[]): Promise<any> {
+    async execute(query: string, params?: unknown[]): Promise<DatabaseDriverResult> {
         if (!this.client) {
             throw new Error("Not connected to the database");
         }
 
         const result = await this.client.query(query, params);
-        if (this.isReadQuery(query)) {
-            return result.rows;
-        }
-
+        const rowId = result.rows[0]?.id;
+        const insertedId = typeof rowId === "number"
+            ? rowId
+            : typeof rowId === "string" && rowId.trim() !== "" && !Number.isNaN(Number(rowId))
+                ? Number(rowId)
+                : undefined;
         return {
+            rows: result.rows as Record<string, unknown>[],
             affectedRows: result.rowCount ?? 0,
-            rows: result.rows,
+            ...(insertedId !== undefined ? { insertedId } : {}),
         };
     }
 
@@ -57,7 +60,7 @@ export class PostgreSqlDriver implements IDatabaseDriver {
     }
     getInsertQuery(tableName: string, columns: string[]): string {
         const placeholders = columns.map((_, i) => this.getNumberedPlaceholder(i + 1)).join(', ');
-        return `INSERT INTO ${tableName} (${columns.join(', ')}) VALUES (${placeholders})`;
+        return `INSERT INTO ${tableName} (${columns.join(', ')}) VALUES (${placeholders}) RETURNING id`;
     }
     getUpdateQuery(tableName: string, columns: string[], conditions: Record<string, unknown>): string {
         const setClause = columns.map((column, index) => `${column} = ${this.getNumberedPlaceholder(index + 1)}`).join(", ");
@@ -140,7 +143,4 @@ export class PostgreSqlDriver implements IDatabaseDriver {
         return `'${serialized.replace(/'/g, "''")}'`;
     }
 
-    private isReadQuery(query: string): boolean {
-        return /^\s*(SELECT|WITH)\b/i.test(query);
-    }
 }

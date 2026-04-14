@@ -1,5 +1,5 @@
 import type { ConnectionOptions } from "mysql2";
-import type { IDatabaseDriver } from "../core/db.js";
+import type { DatabaseDriverResult, IDatabaseDriver } from "../core/db.js";
 import { createConnection, Connection } from "mysql2/promise";
 
 
@@ -29,12 +29,34 @@ export class MySqlDriver implements IDatabaseDriver {
         this.connection = null;
     }
 
-    async execute(query: string, params?: any[]): Promise<any> {
+    async execute(query: string, params?: unknown[]): Promise<DatabaseDriverResult> {
         if (!this.connection) {
             throw new Error("Not connected to the database");
         }
-        const [results] = await this.connection.execute(query, params);
-        return results;
+        const [results] = await this.connection.execute(query, params as any);
+        if (Array.isArray(results)) {
+            return {
+                rows: results as Record<string, unknown>[],
+                affectedRows: 0,
+            };
+        }
+
+        if (results && typeof results === "object" && "affectedRows" in results) {
+            const maybeInsertId = "insertId" in results ? results.insertId : undefined;
+            const insertedId = typeof maybeInsertId === "number" && Number.isFinite(maybeInsertId)
+                ? maybeInsertId
+                : undefined;
+            return {
+                rows: [],
+                affectedRows: Number(results.affectedRows ?? 0),
+                ...(insertedId !== undefined ? { insertedId } : {}),
+            };
+        }
+
+        return {
+            rows: [],
+            affectedRows: 0,
+        };
     }
     
     getPlaceholderPrefix(): string {

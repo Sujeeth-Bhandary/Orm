@@ -37,21 +37,40 @@ export abstract class BaseEntity implements IBaseEntity {
     async save(): Promise<void> {
         const ctor = this.constructor;
         const proto = Object.getPrototypeOf(this) as object;
+        const tableName = Reflect.getMetadata(TABLE_METADATA_KEY, ctor) as string;
         const propertyValues = Object.keys(this).reduce<Record<string, unknown>>((acc, key) => {
             acc[key] = (this as any)[key];
             return acc;
         }, {});
-        const mappedValues = BaseEntity.mapPropertyKeysToDbColumns(proto, propertyValues);
-        const columns = Object.keys(mappedValues);
-        const values = Object.values(mappedValues);
-        const query = DB.driver.getInsertQuery(Reflect.getMetadata(TABLE_METADATA_KEY, ctor), columns);
-        await DB.driver.execute(query, values);
+
+        if (this.id === undefined) {
+            const insertValues = { ...propertyValues };
+            delete insertValues.id;
+            const mappedValues = BaseEntity.mapPropertyKeysToDbColumns(proto, insertValues);
+            const columns = Object.keys(mappedValues);
+            const values = Object.values(mappedValues);
+            const query = DB.driver.getInsertQuery(tableName, columns);
+            const result = await DB.driver.execute(query, values);
+            const insertedId = BaseEntity.resolveNumericId(result.insertedId);
+            if (insertedId !== undefined) {
+                this.id = insertedId;
+            }
+        } else {
+            const updateValues = { ...propertyValues };
+            delete updateValues.id;
+            const mappedUpdates = BaseEntity.mapPropertyKeysToDbColumns(proto, updateValues);
+            const query = DB.driver.getUpdateQuery(tableName, Object.keys(mappedUpdates), { id: this.id });
+            const params = [...Object.values(mappedUpdates), this.id];
+            await DB.driver.execute(query, params);
+        }
+
+        await this.reloadCurrentState(tableName, proto);
     }
     static async findAll<T extends BaseEntity, I extends IBaseEntity>(this: new (entity: I) => T, conditions?: Record<string, unknown>, limit?: number, offset?: number): Promise<T[]> {
         const dbConditions = conditions ? BaseEntity.mapPropertyKeysToDbColumns(this.prototype, conditions) : undefined;
         const query = DB.driver.getSelectQuery(Reflect.getMetadata(TABLE_METADATA_KEY, this), ['*'], dbConditions, limit, offset);
         const result = await DB.driver.execute(query);
-        return result.map((row: any) => new this(row));
+        return result.rows.map((row) => new this(row as I));
     }
     static async findOne<T extends BaseEntity, I extends IBaseEntity>(this: new (entity: I) => T, conditions: Record<string, unknown>): Promise<T | null> {
         const results = await (this as any).findAll(conditions);
@@ -77,7 +96,7 @@ export abstract class BaseEntity implements IBaseEntity {
         const dbConditions = conditions ? BaseEntity.mapPropertyKeysToDbColumns(this.prototype, conditions) : undefined;
         const query = DB.driver.getCountQuery(Reflect.getMetadata(TABLE_METADATA_KEY, this), dbConditions);
         const result = await DB.driver.execute(query);
-        return result[0].count;
+        return Number(result.rows[0]?.count ?? 0);
     }
     static async updateAll<T extends BaseEntity, I extends IBaseEntity>(this: new (entity: I) => T, updates: Record<string, unknown>, conditions: Record<string, unknown>): Promise<number> {
         const dbUpdates = BaseEntity.mapPropertyKeysToDbColumns(this.prototype, updates);
@@ -107,5 +126,44 @@ export abstract class BaseEntity implements IBaseEntity {
         }
 
         return mapped;
+    }
+
+    private async reloadCurrentState(tableName: string, prototype: object): Promise<void> {
+        const entityId = BaseEntity.resolveNumericId(this.id);
+        if (entityId === undefined) {
+            throw new Error("Cannot reload entity after save without an id");
+        }
+
+        const query = DB.driver.getSelectQuery(tableName, ["*"], { id: entityId }, 1);
+        const result = await DB.driver.execute(query);
+        const row = result.rows[0];
+        if (!row) {
+            throw new Error(`Unable to reload entity with id ${entityId} after save`);
+        }
+
+        const propertyToColumn = Object.keys(this).reduce<Record<string, string>>((acc, propertyName) => {
+            const metadata = getColumnSqlName(prototype, propertyName);
+            if (metadata.dbColumnName) {
+                acc[metadata.dbColumnName] = propertyName;
+            }
+            return acc;
+        }, {});
+
+        for (const [columnName, value] of Object.entries(row)) {
+            const propertyName = propertyToColumn[columnName] ?? columnName;
+            if (propertyName in this) {
+                (this as Record<string, unknown>)[propertyName] = value;
+            }
+        }
+    }
+
+    private static resolveNumericId(value: unknown): number | undefined {
+        if (typeof value === "number" && Number.isFinite(value)) {
+            return value;
+        }
+        if (typeof value === "string" && value.trim() !== "" && !Number.isNaN(Number(value))) {
+            return Number(value);
+        }
+        return undefined;
     }
 }
