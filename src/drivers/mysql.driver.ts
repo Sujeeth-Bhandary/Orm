@@ -46,19 +46,81 @@ export class MySqlDriver implements IDatabaseDriver {
     }
 
     getUpdateQuery(tableName: string, columns: string[], conditions: Record<string, unknown>): string {
-        console.log("[SIMULATING]: Updating query...", tableName, columns, conditions);
-        return ''
+        const setClause = columns.map((column) => `${column} = ${this.getPlaceholderPrefix()}`).join(", ");
+        const conditionKeys = Object.keys(conditions);
+        const whereClause = conditionKeys.length > 0
+            ? ` WHERE ${conditionKeys.map((column) => `${column} = ${this.getPlaceholderPrefix()}`).join(" AND ")}`
+            : "";
+
+        return `UPDATE ${tableName} SET ${setClause}${whereClause}`;
     }
     getDeleteQuery(tableName: string, conditions: Record<string, unknown>, limit?: number, offset?: number): string {
-        console.log("[SIMULATING]: Deleting query...", tableName, conditions, limit, offset);
-        return "";
+        const whereClause = this.getWhereClause(conditions);
+        const query = [`DELETE FROM ${tableName}${whereClause}`];
+
+        if (limit !== undefined && offset !== undefined) {
+            query.push(`LIMIT ${offset}, ${limit}`);
+        } else if (limit !== undefined) {
+            query.push(`LIMIT ${limit}`);
+        }
+
+        return query.join(" ");
     }
     getSelectQuery(tableName: string, columns: string[], conditions?: Record<string, unknown>, limit?: number, offset?: number): string {
-        console.log("[SIMULATING]: Selecting query...", tableName, columns, conditions, limit, offset);
-        return "";
+        const whereClause = this.getWhereClause(conditions);
+        const query = [`SELECT ${columns.join(", ")} FROM ${tableName}${whereClause}`];
+
+        if (limit !== undefined) {
+            query.push(`LIMIT ${limit}`);
+        } else if (offset !== undefined) {
+            query.push("LIMIT 18446744073709551615");
+        }
+
+        if (offset !== undefined) {
+            query.push(`OFFSET ${offset}`);
+        }
+
+        return query.join(" ");
     }
     getCountQuery(tableName: string, conditions?: Record<string, unknown>): string {
-        console.log("[SIMULATING]: Counting query...", tableName, conditions);
-        return "";
+        return `SELECT COUNT(*) AS count FROM ${tableName}${this.getWhereClause(conditions)}`;
+    }
+
+    private getWhereClause(conditions?: Record<string, unknown>): string {
+        if (!conditions || Object.keys(conditions).length === 0) {
+            return "";
+        }
+
+        const entries = Object.entries(conditions);
+        const predicates = entries.map(([column, value]) => `${column} = ${this.serializeValue(value)}`);
+        return ` WHERE ${predicates.join(" AND ")}`;
+    }
+
+    private serializeValue(value: unknown): string {
+        if (value === null) {
+            return "NULL";
+        }
+
+        if (typeof value === "number") {
+            if (!Number.isFinite(value)) {
+                throw new Error(`Invalid numeric value: ${value}`);
+            }
+            return value.toString();
+        }
+
+        if (typeof value === "boolean") {
+            return value ? "1" : "0";
+        }
+
+        if (value instanceof Date) {
+            return `'${value.toISOString().replace("T", " ").replace("Z", "")}'`;
+        }
+
+        if (typeof value === "bigint") {
+            return value.toString();
+        }
+
+        const serialized = typeof value === "string" ? value : JSON.stringify(value);
+        return `'${serialized.replace(/'/g, "''")}'`;
     }
 }

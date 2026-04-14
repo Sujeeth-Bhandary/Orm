@@ -37,17 +37,19 @@ export abstract class BaseEntity implements IBaseEntity {
     async save(): Promise<void> {
         const ctor = this.constructor;
         const proto = Object.getPrototypeOf(this) as object;
-        const keys = Object.keys(this);
-        console.log(keys);
-        
-        const columnsMetadata = keys.map((k) => getColumnSqlName(proto, k)).filter((metadata) => metadata.dbColumnName);
-        const values = columnsMetadata.map((col) => (this as any)[col.propertyName]);
-        const columns = columnsMetadata.map((col) => col.dbColumnName);
+        const propertyValues = Object.keys(this).reduce<Record<string, unknown>>((acc, key) => {
+            acc[key] = (this as any)[key];
+            return acc;
+        }, {});
+        const mappedValues = BaseEntity.mapPropertyKeysToDbColumns(proto, propertyValues);
+        const columns = Object.keys(mappedValues);
+        const values = Object.values(mappedValues);
         const query = DB.driver.getInsertQuery(Reflect.getMetadata(TABLE_METADATA_KEY, ctor), columns);
         await DB.driver.execute(query, values);
     }
     static async findAll<T extends BaseEntity, I extends IBaseEntity>(this: new (entity: I) => T, conditions?: Record<string, unknown>, limit?: number, offset?: number): Promise<T[]> {
-        const query = DB.driver.getSelectQuery(Reflect.getMetadata(TABLE_METADATA_KEY, this), ['*'], conditions, limit, offset);
+        const dbConditions = conditions ? BaseEntity.mapPropertyKeysToDbColumns(this.prototype, conditions) : undefined;
+        const query = DB.driver.getSelectQuery(Reflect.getMetadata(TABLE_METADATA_KEY, this), ['*'], dbConditions, limit, offset);
         const result = await DB.driver.execute(query);
         return result.map((row: any) => new this(row));
     }
@@ -59,7 +61,8 @@ export abstract class BaseEntity implements IBaseEntity {
         return await (this as any).findOne({ id });
     }
     static async deleteAll<T extends BaseEntity, I extends IBaseEntity>(this: new (entity: I) => T, conditions: Record<string, unknown>, limit?: number, offset?: number): Promise<number> {
-        const query = DB.driver.getDeleteQuery(Reflect.getMetadata(TABLE_METADATA_KEY, this), conditions, limit, offset);
+        const dbConditions = BaseEntity.mapPropertyKeysToDbColumns(this.prototype, conditions);
+        const query = DB.driver.getDeleteQuery(Reflect.getMetadata(TABLE_METADATA_KEY, this), dbConditions, limit, offset);
         const result = await DB.driver.execute(query);
         return result.affectedRows;
     }
@@ -71,12 +74,15 @@ export abstract class BaseEntity implements IBaseEntity {
         return await (this as any).deleteOne({ id });
     }
     static async count<T extends BaseEntity, I extends IBaseEntity>(this: new (entity: I) => T, conditions?: Record<string, unknown>): Promise<number> {
-        const query = DB.driver.getCountQuery(Reflect.getMetadata(TABLE_METADATA_KEY, this), conditions);
+        const dbConditions = conditions ? BaseEntity.mapPropertyKeysToDbColumns(this.prototype, conditions) : undefined;
+        const query = DB.driver.getCountQuery(Reflect.getMetadata(TABLE_METADATA_KEY, this), dbConditions);
         const result = await DB.driver.execute(query);
         return result[0].count;
     }
     static async updateAll<T extends BaseEntity, I extends IBaseEntity>(this: new (entity: I) => T, updates: Record<string, unknown>, conditions: Record<string, unknown>): Promise<number> {
-        const query = DB.driver.getUpdateQuery(Reflect.getMetadata(TABLE_METADATA_KEY, this), Object.keys(updates), conditions);
+        const dbUpdates = BaseEntity.mapPropertyKeysToDbColumns(this.prototype, updates);
+        const dbConditions = BaseEntity.mapPropertyKeysToDbColumns(this.prototype, conditions);
+        const query = DB.driver.getUpdateQuery(Reflect.getMetadata(TABLE_METADATA_KEY, this), Object.keys(dbUpdates), dbConditions);
         const params = [...Object.values(updates), ...Object.values(conditions)];
         const result = await DB.driver.execute(query, params);
         return result.affectedRows;
@@ -84,5 +90,22 @@ export abstract class BaseEntity implements IBaseEntity {
     static async updateById<T extends BaseEntity, I extends IBaseEntity>(this: new (entity: I) => T, id: number, updates: Record<string, unknown>): Promise<boolean> {
         const affectedRows = await (this as any).updateAll(updates, { id });
         return affectedRows > 0;
+    }
+
+    private static mapPropertyKeysToDbColumns(
+        prototype: object,
+        values: Record<string, unknown>
+    ): Record<string, unknown> {
+        const mapped: Record<string, unknown> = {};
+        for (const [propertyName, value] of Object.entries(values)) {
+            const metadata = getColumnSqlName(prototype, propertyName);
+            const dbColumnName = metadata.dbColumnName;
+            if (!dbColumnName) {
+                continue;
+            }
+            mapped[dbColumnName] = value;
+        }
+
+        return mapped;
     }
 }

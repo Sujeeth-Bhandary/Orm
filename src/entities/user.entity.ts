@@ -17,7 +17,7 @@ export class User extends BaseEntity implements IUser {
     name: string;
     @Column()
     address: string;
-    @Column("date_of_birth")
+    @Column()
     dob: Date;
     @Column()
     email: string;
