@@ -66,6 +66,14 @@ export class MySqlDriver implements IDatabaseDriver {
         const placeholders = columns.map(() => this.getPlaceholderPrefix()).join(', ');
         return `INSERT INTO ${tableName} (${columns.join(', ')}) VALUES (${placeholders})`;
     }
+    getUpsertQuery(tableName: string, columns: string[], _conflictColumns: string[]): string {
+        const placeholders = columns.map(() => this.getPlaceholderPrefix()).join(", ");
+        const updateColumns = columns.filter((column) => column !== "id");
+        const updateAssignments = updateColumns.map((column) => `${column} = VALUES(${column})`);
+        updateAssignments.push("id = LAST_INSERT_ID(id)");
+        const updateClause = updateAssignments.join(", ");
+        return `INSERT INTO ${tableName} (${columns.join(", ")}) VALUES (${placeholders}) ON DUPLICATE KEY UPDATE ${updateClause}`;
+    }
 
     getUpdateQuery(tableName: string, columns: string[], conditions: Record<string, unknown>): string {
         const setClause = columns.map((column) => `${column} = ${this.getPlaceholderPrefix()}`).join(", ");

@@ -62,6 +62,15 @@ export class PostgreSqlDriver implements IDatabaseDriver {
         const placeholders = columns.map((_, i) => this.getNumberedPlaceholder(i + 1)).join(', ');
         return `INSERT INTO ${tableName} (${columns.join(', ')}) VALUES (${placeholders}) RETURNING id`;
     }
+    getUpsertQuery(tableName: string, columns: string[], conflictColumns: string[]): string {
+        const placeholders = columns.map((_, index) => this.getNumberedPlaceholder(index + 1)).join(", ");
+        const updateColumns = columns.filter((column) => !conflictColumns.includes(column));
+        const conflictClause = conflictColumns.join(", ");
+        const updateClause = updateColumns.length > 0
+            ? `DO UPDATE SET ${updateColumns.map((column) => `${column} = EXCLUDED.${column}`).join(", ")}`
+            : "DO NOTHING";
+        return `INSERT INTO ${tableName} (${columns.join(", ")}) VALUES (${placeholders}) ON CONFLICT (${conflictClause}) ${updateClause} RETURNING *`;
+    }
     getUpdateQuery(tableName: string, columns: string[], conditions: Record<string, unknown>): string {
         const setClause = columns.map((column, index) => `${column} = ${this.getNumberedPlaceholder(index + 1)}`).join(", ");
         const conditionKeys = Object.keys(conditions);

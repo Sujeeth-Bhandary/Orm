@@ -42,26 +42,30 @@ export abstract class BaseEntity implements IBaseEntity {
             acc[key] = (this as any)[key];
             return acc;
         }, {});
-
-        if (this.id === undefined) {
-            const insertValues = { ...propertyValues };
-            delete insertValues.id;
-            const mappedValues = BaseEntity.mapPropertyKeysToDbColumns(proto, insertValues);
-            const columns = Object.keys(mappedValues);
-            const values = Object.values(mappedValues);
-            const query = DB.driver.getInsertQuery(tableName, columns);
-            const result = await DB.driver.execute(query, values);
-            const insertedId = BaseEntity.resolveNumericId(result.insertedId);
-            if (insertedId !== undefined) {
-                this.id = insertedId;
+        const persistableValues = Object.entries(propertyValues).reduce<Record<string, unknown>>((acc, [key, value]) => {
+            if (value !== undefined) {
+                acc[key] = value;
             }
-        } else {
-            const updateValues = { ...propertyValues };
-            delete updateValues.id;
-            const mappedUpdates = BaseEntity.mapPropertyKeysToDbColumns(proto, updateValues);
-            const query = DB.driver.getUpdateQuery(tableName, Object.keys(mappedUpdates), { id: this.id });
-            const params = [...Object.values(mappedUpdates), this.id];
-            await DB.driver.execute(query, params);
+            return acc;
+        }, {});
+        const mappedValues = BaseEntity.mapPropertyKeysToDbColumns(proto, persistableValues);
+        const columns = Object.keys(mappedValues);
+        if (columns.length === 0) {
+            throw new Error("Cannot save entity without any mapped columns");
+        }
+
+        const values = Object.values(mappedValues);
+        const query = DB.driver.getUpsertQuery(tableName, columns, ["id"]);
+        const result = await DB.driver.execute(query, values);
+        const resolvedId = BaseEntity.resolveNumericId(result.insertedId ?? result.rows[0]?.id);
+        if (resolvedId !== undefined) {
+            this.id = resolvedId;
+        }
+
+        const returnedRow = result.rows[0];
+        if (returnedRow) {
+            this.hydrateFromRow(proto, returnedRow);
+            return;
         }
 
         await this.reloadCurrentState(tableName, proto);
@@ -141,6 +145,20 @@ export abstract class BaseEntity implements IBaseEntity {
             throw new Error(`Unable to reload entity with id ${entityId} after save`);
         }
 
+        this.hydrateFromRow(prototype, row);
+    }
+
+    private static resolveNumericId(value: unknown): number | undefined {
+        if (typeof value === "number" && Number.isFinite(value)) {
+            return value;
+        }
+        if (typeof value === "string" && value.trim() !== "" && !Number.isNaN(Number(value))) {
+            return Number(value);
+        }
+        return undefined;
+    }
+
+    private hydrateFromRow(prototype: object, row: Record<string, unknown>): void {
         const propertyToColumn = Object.keys(this).reduce<Record<string, string>>((acc, propertyName) => {
             const metadata = getColumnSqlName(prototype, propertyName);
             if (metadata.dbColumnName) {
@@ -155,15 +173,5 @@ export abstract class BaseEntity implements IBaseEntity {
                 (this as Record<string, unknown>)[propertyName] = value;
             }
         }
-    }
-
-    private static resolveNumericId(value: unknown): number | undefined {
-        if (typeof value === "number" && Number.isFinite(value)) {
-            return value;
-        }
-        if (typeof value === "string" && value.trim() !== "" && !Number.isNaN(Number(value))) {
-            return Number(value);
-        }
-        return undefined;
     }
 }
