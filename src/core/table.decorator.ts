@@ -1,4 +1,3 @@
-
 import "reflect-metadata";
 import type { BaseEntity } from './base.entity.js';
 

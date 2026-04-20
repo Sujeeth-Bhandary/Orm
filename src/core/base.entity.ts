@@ -55,8 +55,8 @@ export abstract class BaseEntity implements IBaseEntity {
         }
 
         const values = Object.values(mappedValues);
-        const query = DB.driver.getUpsertQuery(tableName, columns, ["id"]);
-        const result = await DB.driver.execute(query, values);
+        const { query, params } = DB.driver.getUpsertQuery(tableName, columns, ["id"], values);
+        const result = await DB.driver.execute(query, params);
         const resolvedId = BaseEntity.resolveNumericId(result.insertedId ?? result.rows[0]?.id);
         if (resolvedId !== undefined) {
             this.id = resolvedId;
@@ -72,8 +72,8 @@ export abstract class BaseEntity implements IBaseEntity {
     }
     static async findAll<T extends BaseEntity, I extends IBaseEntity>(this: new (entity: I) => T, conditions?: Record<string, unknown>, limit?: number, offset?: number): Promise<T[]> {
         const dbConditions = conditions ? BaseEntity.mapPropertyKeysToDbColumns(this.prototype, conditions) : undefined;
-        const query = DB.driver.getSelectQuery(Reflect.getMetadata(TABLE_METADATA_KEY, this), ['*'], dbConditions, limit, offset);
-        const result = await DB.driver.execute(query);
+        const { query, params } = DB.driver.getSelectQuery(Reflect.getMetadata(TABLE_METADATA_KEY, this), ['*'], dbConditions, limit, offset);
+        const result = await DB.driver.execute(query, params);
         return result.rows.map((row) => new this(row as I));
     }
     static async findOne<T extends BaseEntity, I extends IBaseEntity>(this: new (entity: I) => T, conditions: Record<string, unknown>): Promise<T | null> {
@@ -85,8 +85,8 @@ export abstract class BaseEntity implements IBaseEntity {
     }
     static async deleteAll<T extends BaseEntity, I extends IBaseEntity>(this: new (entity: I) => T, conditions: Record<string, unknown>, limit?: number, offset?: number): Promise<number> {
         const dbConditions = BaseEntity.mapPropertyKeysToDbColumns(this.prototype, conditions);
-        const query = DB.driver.getDeleteQuery(Reflect.getMetadata(TABLE_METADATA_KEY, this), dbConditions, limit, offset);
-        const result = await DB.driver.execute(query);
+        const { query, params } = DB.driver.getDeleteQuery(Reflect.getMetadata(TABLE_METADATA_KEY, this), dbConditions, limit, offset);
+        const result = await DB.driver.execute(query, params);
         return result.affectedRows;
     }
     static async deleteOne<T extends BaseEntity, I extends IBaseEntity>(this: new (entity: I) => T, conditions: Record<string, unknown>): Promise<boolean> {
@@ -98,15 +98,14 @@ export abstract class BaseEntity implements IBaseEntity {
     }
     static async count<T extends BaseEntity, I extends IBaseEntity>(this: new (entity: I) => T, conditions?: Record<string, unknown>): Promise<number> {
         const dbConditions = conditions ? BaseEntity.mapPropertyKeysToDbColumns(this.prototype, conditions) : undefined;
-        const query = DB.driver.getCountQuery(Reflect.getMetadata(TABLE_METADATA_KEY, this), dbConditions);
-        const result = await DB.driver.execute(query);
+        const { query, params } = DB.driver.getCountQuery(Reflect.getMetadata(TABLE_METADATA_KEY, this), dbConditions);
+        const result = await DB.driver.execute(query, params);
         return Number(result.rows[0]?.count ?? 0);
     }
     static async updateAll<T extends BaseEntity, I extends IBaseEntity>(this: new (entity: I) => T, updates: Record<string, unknown>, conditions: Record<string, unknown>): Promise<number> {
         const dbUpdates = BaseEntity.mapPropertyKeysToDbColumns(this.prototype, updates);
         const dbConditions = BaseEntity.mapPropertyKeysToDbColumns(this.prototype, conditions);
-        const query = DB.driver.getUpdateQuery(Reflect.getMetadata(TABLE_METADATA_KEY, this), Object.keys(dbUpdates), dbConditions);
-        const params = [...Object.values(updates), ...Object.values(conditions)];
+        const { query, params } = DB.driver.getUpdateQuery(Reflect.getMetadata(TABLE_METADATA_KEY, this), Object.keys(dbUpdates), Object.values(dbUpdates), dbConditions);
         const result = await DB.driver.execute(query, params);
         return result.affectedRows;
     }
@@ -138,8 +137,8 @@ export abstract class BaseEntity implements IBaseEntity {
             throw new Error("Cannot reload entity after save without an id");
         }
 
-        const query = DB.driver.getSelectQuery(tableName, ["*"], { id: entityId }, 1);
-        const result = await DB.driver.execute(query);
+        const { query, params } = DB.driver.getSelectQuery(tableName, ["*"], { id: entityId }, 1);
+        const result = await DB.driver.execute(query, params);
         const row = result.rows[0];
         if (!row) {
             throw new Error(`Unable to reload entity with id ${entityId} after save`);

@@ -1,7 +1,30 @@
-import type { DatabaseDriverResult, IDatabaseDriver } from "../core/db.js";
+import type { DatabaseDriverResult, IDatabaseDriver, QueryWithParams } from "../core/db.js";
+import { DB } from "../core/db.js";
 import type { ClientConfig } from "pg";
 import { Client } from "pg";
 
+/**
+ * Convert camelCase to snake_case for PostgreSQL
+ */
+function toSnakeCase(str: string): string {
+    return str.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+}
+
+/**
+ * Utility to pretty-print SQL with interpolated parameters for debugging.
+ * WARNING: Only for debugging. Never use with untrusted user input.
+ */
+function prettifySql(query: string, params: unknown[]): string {
+    let paramIndex = 0;
+    return query.replace(/\$(\d+)/g, (match, num) => {
+        const value = params[Number(num) - 1];
+        if (value === null) return "NULL";
+        if (typeof value === "string") return `'${value.replace(/'/g, "''")}'`;
+        if (value instanceof Date) return `'${value.toISOString()}'`;
+        if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
+        return String(value);
+    });
+}
 
 export class PostgreSqlDriver implements IDatabaseDriver {
     private client: Client | null = null;
@@ -38,6 +61,17 @@ export class PostgreSqlDriver implements IDatabaseDriver {
             throw new Error("Not connected to the database");
         }
 
+        // Log query and params if debug is enabled
+        if (DB.debug.enabled) {
+            console.log("[PostgreSQL Query]", query);
+            if (params && params.length > 0) {
+                console.log("[PostgreSQL Params]", params);
+            }
+            if (DB.debug.prettifyFull) {
+                console.log("[PostgreSQL Full SQL]", prettifySql(query, params ?? []));
+            }
+        }
+
         const result = await this.client.query(query, params);
         const rowId = result.rows[0]?.id;
         const insertedId = typeof rowId === "number"
@@ -53,103 +87,159 @@ export class PostgreSqlDriver implements IDatabaseDriver {
     }
 
     getPlaceholderPrefix(): string {
-        return '$';
+        return "$";
     }
-    getNumberedPlaceholder(index: number): string {
-        return `${this.getPlaceholderPrefix()}${index}`;
+
+    /**
+     * Get a numbered placeholder for PostgreSQL ($1, $2, etc.)
+     * @param index 1-based parameter index
+     */
+    private getNumberedPlaceholder(index: number): string {
+        return `$${index}`;
     }
-    getInsertQuery(tableName: string, columns: string[]): string {
-        const placeholders = columns.map((_, i) => this.getNumberedPlaceholder(i + 1)).join(', ');
-        return `INSERT INTO ${tableName} (${columns.join(', ')}) VALUES (${placeholders}) RETURNING id`;
+
+    getInsertQuery(tableName: string, columns: string[], values: unknown[]): QueryWithParams {
+        const snakeCaseColumns = columns.map(toSnakeCase);
+        const placeholders = snakeCaseColumns.map((_, i) => this.getNumberedPlaceholder(i + 1)).join(", ");
+        return {
+            query: `INSERT INTO ${tableName} (${snakeCaseColumns.join(", ")}) VALUES (${placeholders}) RETURNING *`,
+            params: values,
+        };
     }
-    getUpsertQuery(tableName: string, columns: string[], conflictColumns: string[]): string {
-        const placeholders = columns.map((_, index) => this.getNumberedPlaceholder(index + 1)).join(", ");
-        const updateColumns = columns.filter((column) => !conflictColumns.includes(column));
-        const conflictClause = conflictColumns.join(", ");
+
+    getUpsertQuery(tableName: string, columns: string[], conflictColumns: string[], values: unknown[]): QueryWithParams {
+        const snakeCaseColumns = columns.map(toSnakeCase);
+        const snakeCaseConflictColumns = conflictColumns.map(toSnakeCase);
+        const placeholders = snakeCaseColumns.map((_, index) => this.getNumberedPlaceholder(index + 1)).join(", ");
+        const updateColumns = snakeCaseColumns.filter((column) => !snakeCaseConflictColumns.includes(column));
+        const conflictClause = snakeCaseConflictColumns.join(", ");
         const updateClause = updateColumns.length > 0
             ? `DO UPDATE SET ${updateColumns.map((column) => `${column} = EXCLUDED.${column}`).join(", ")}`
             : "DO NOTHING";
-        return `INSERT INTO ${tableName} (${columns.join(", ")}) VALUES (${placeholders}) ON CONFLICT (${conflictClause}) ${updateClause} RETURNING *`;
+        return {
+            query: `INSERT INTO ${tableName} (${snakeCaseColumns.join(", ")}) VALUES (${placeholders}) ON CONFLICT (${conflictClause}) ${updateClause} RETURNING *`,
+            params: values,
+        };
     }
-    getUpdateQuery(tableName: string, columns: string[], conditions: Record<string, unknown>): string {
-        const setClause = columns.map((column, index) => `${column} = ${this.getNumberedPlaceholder(index + 1)}`).join(", ");
-        const conditionKeys = Object.keys(conditions);
-        const whereClause = conditionKeys.length > 0
-            ? ` WHERE ${conditionKeys.map((column, index) => `${column} = ${this.getNumberedPlaceholder(columns.length + index + 1)}`).join(" AND ")}`
-            : "";
 
-        return `UPDATE ${tableName} SET ${setClause}${whereClause}`;
+    getUpdateQuery(
+        tableName: string,
+        columns: string[],
+        values: unknown[],
+        conditions: Record<string, unknown>
+    ): QueryWithParams {
+        const allParams: unknown[] = [];
+
+        // Build SET clause with numbered placeholders
+        const snakeCaseColumns = columns.map(toSnakeCase);
+        const setClause = snakeCaseColumns
+            .map((column, index) => {
+                allParams.push(values[index]);
+                return `${column} = ${this.getNumberedPlaceholder(allParams.length)}`;
+            })
+            .join(", ");
+
+        // Build WHERE clause with numbered placeholders
+        const conditionKeys = Object.keys(conditions);
+        let whereClause = "";
+
+        if (conditionKeys.length > 0) {
+            const predicates = conditionKeys.map((column) => {
+                allParams.push(conditions[column]);
+                const snakeColumn = toSnakeCase(column);
+                return `${snakeColumn} = ${this.getNumberedPlaceholder(allParams.length)}`;
+            });
+            whereClause = ` WHERE ${predicates.join(" AND ")}`;
+        }
+
+        return {
+            query: `UPDATE ${tableName} SET ${setClause}${whereClause}`,
+            params: allParams,
+        };
     }
-    getDeleteQuery(tableName: string, conditions: Record<string, unknown>, limit?: number, offset?: number): string {
-        const whereClause = this.getWhereClause(conditions);
+
+    getDeleteQuery(
+        tableName: string,
+        conditions: Record<string, unknown>,
+        limit?: number,
+        offset?: number
+    ): QueryWithParams {
+        const { query: whereClause, params } = this.buildWhereClause(conditions);
 
         if (limit === undefined && offset === undefined) {
-            return `DELETE FROM ${tableName}${whereClause}`;
+            return {
+                query: `DELETE FROM ${tableName}${whereClause}`,
+                params,
+            };
         }
 
-        const scopedSelect = [`SELECT ctid FROM ${tableName}${whereClause}`];
+        // Use subquery for LIMIT/OFFSET in DELETE
+        const selectParts = [`SELECT ctid FROM ${tableName}${whereClause}`];
         if (limit !== undefined) {
-            scopedSelect.push(`LIMIT ${limit}`);
+            selectParts.push(`LIMIT ${limit}`);
         }
         if (offset !== undefined) {
-            scopedSelect.push(`OFFSET ${offset}`);
+            selectParts.push(`OFFSET ${offset}`);
         }
 
-        return `DELETE FROM ${tableName} WHERE ctid IN (${scopedSelect.join(" ")})`;
+        return {
+            query: `DELETE FROM ${tableName} WHERE ctid IN (${selectParts.join(" ")})`,
+            params,
+        };
     }
-    getSelectQuery(tableName: string, columns: string[], conditions?: Record<string, unknown>, limit?: number, offset?: number): string {
-        const whereClause = this.getWhereClause(conditions);
-        const query = [`SELECT ${columns.join(", ")} FROM ${tableName}${whereClause}`];
+
+    getSelectQuery(
+        tableName: string,
+        columns: string[],
+        conditions?: Record<string, unknown>,
+        limit?: number,
+        offset?: number
+    ): QueryWithParams {
+        const { query: whereClause, params } = this.buildWhereClause(conditions);
+        const snakeCaseColumns = columns.map(toSnakeCase);
+        const queryParts = [`SELECT ${snakeCaseColumns.join(", ")} FROM ${tableName}${whereClause}`];
 
         if (limit !== undefined) {
-            query.push(`LIMIT ${limit}`);
+            queryParts.push(`LIMIT ${limit}`);
         }
         if (offset !== undefined) {
-            query.push(`OFFSET ${offset}`);
+            queryParts.push(`OFFSET ${offset}`);
         }
 
-        return query.join(" ");
-    }
-    getCountQuery(tableName: string, conditions?: Record<string, unknown>): string {
-        return `SELECT COUNT(*)::int AS count FROM ${tableName}${this.getWhereClause(conditions)}`;
+        return {
+            query: queryParts.join(" "),
+            params,
+        };
     }
 
-    private getWhereClause(conditions?: Record<string, unknown>): string {
+    getCountQuery(tableName: string, conditions?: Record<string, unknown>): QueryWithParams {
+        const { query: whereClause, params } = this.buildWhereClause(conditions);
+        return {
+            query: `SELECT COUNT(*)::int AS count FROM ${tableName}${whereClause}`,
+            params,
+        };
+    }
+
+    /**
+     * Build a WHERE clause with numbered parameterized placeholders ($1, $2, etc.)
+     * Returns both the clause string and extracted parameters.
+     */
+    private buildWhereClause(conditions?: Record<string, unknown>): { query: string; params: unknown[] } {
         if (!conditions || Object.keys(conditions).length === 0) {
-            return "";
+            return { query: "", params: [] };
         }
 
+        const params: unknown[] = [];
         const entries = Object.entries(conditions);
-        const predicates = entries.map(([column, value]) => `${column} = ${this.serializeValue(value)}`);
-        return ` WHERE ${predicates.join(" AND ")}`;
+        const predicates = entries.map(([column, value]) => {
+            params.push(value);
+            const snakeColumn = toSnakeCase(column);
+            return `${snakeColumn} = ${this.getNumberedPlaceholder(params.length)}`;
+        });
+
+        return {
+            query: ` WHERE ${predicates.join(" AND ")}`,
+            params,
+        };
     }
-
-    private serializeValue(value: unknown): string {
-        if (value === null) {
-            return "NULL";
-        }
-
-        if (typeof value === "number") {
-            if (!Number.isFinite(value)) {
-                throw new Error(`Invalid numeric value: ${value}`);
-            }
-            return value.toString();
-        }
-
-        if (typeof value === "boolean") {
-            return value ? "TRUE" : "FALSE";
-        }
-
-        if (value instanceof Date) {
-            return `'${value.toISOString()}'`;
-        }
-
-        if (typeof value === "bigint") {
-            return value.toString();
-        }
-
-        const serialized = typeof value === "string" ? value : JSON.stringify(value);
-        return `'${serialized.replace(/'/g, "''")}'`;
-    }
-
 }

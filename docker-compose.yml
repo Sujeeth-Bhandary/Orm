@@ -1,0 +1,80 @@
+version: '3.8'
+
+services:
+  # MySQL Database
+  mysql:
+    image: mysql:8.0
+    container_name: rdbms_orm_mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: root_password
+      MYSQL_DATABASE: orm_db
+      MYSQL_USER: orm_user
+      MYSQL_PASSWORD: orm_password
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./init-mysql.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - orm_network
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      timeout: 20s
+      retries: 10
+
+  # PostgreSQL Database
+  postgresql:
+    image: postgres:15-alpine
+    container_name: rdbms_orm_postgresql
+    environment:
+      POSTGRES_DB: orm_db
+      POSTGRES_USER: orm_user
+      POSTGRES_PASSWORD: orm_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgresql_data:/var/lib/postgresql/data
+      - ./init-postgresql.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - orm_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U orm_user -d orm_db"]
+      timeout: 20s
+      retries: 10
+
+  # PHP Web Server with Apache
+  php_app:
+    build:
+      context: .
+      dockerfile: Dockerfile.php
+    container_name: rdbms_orm_php
+    ports:
+      - "8080:80"
+    volumes:
+      - ./php:/var/www/html
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_USER: orm_user
+      MYSQL_PASSWORD: orm_password
+      MYSQL_DATABASE: orm_db
+      POSTGRES_HOST: postgresql
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: orm_user
+      POSTGRES_PASSWORD: orm_password
+      POSTGRES_DATABASE: orm_db
+    depends_on:
+      mysql:
+        condition: service_healthy
+      postgresql:
+        condition: service_healthy
+    networks:
+      - orm_network
+
+volumes:
+  mysql_data:
+  postgresql_data:
+
+networks:
+  orm_network:
+    driver: bridge
